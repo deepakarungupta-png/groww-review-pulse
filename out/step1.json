@@ -1,0 +1,99 @@
+{
+  "themes": [
+    {
+      "name": "User Interface and Ease of Use",
+      "summary": "Users frequently praise Groww for its clean, simple, and beginner-friendly UI that makes investing and tracking portfolios smooth.",
+      "review_count": 407,
+      "avg_rating": 4.59,
+      "share_pct": 40.7,
+      "low_rated_count": 42
+    },
+    {
+      "name": "App Performance and Technical Glitches",
+      "summary": "Many users report issues with app lagging, hanging during market hours, slow chart updates, and sudden errors like 'no healthy upstream'.",
+      "review_count": 128,
+      "avg_rating": 2.19,
+      "share_pct": 12.8,
+      "low_rated_count": 95
+    },
+    {
+      "name": "Customer Support and Account Issues",
+      "summary": "A significant pain point is the unresponsive, unhelpful, or automated customer support and delayed KYC, account activation, or unfreezing processes.",
+      "review_count": 111,
+      "avg_rating": 2.0,
+      "share_pct": 11.1,
+      "low_rated_count": 85
+    },
+    {
+      "name": "Brokerage, Hidden Charges, and Taxation",
+      "summary": "Users complain about high brokerage fees, hidden charges on orders, and unexpected deductions that eat into their profits.",
+      "review_count": 82,
+      "avg_rating": 2.66,
+      "share_pct": 8.2,
+      "low_rated_count": 51
+    },
+    {
+      "name": "Fund Withdrawals and Transaction Delays",
+      "summary": "Several reviews highlight frustrating delays and stuck funds during withdrawals, deposits, IPO refunds, and US stock transfers.",
+      "review_count": 48,
+      "avg_rating": 2.33,
+      "share_pct": 4.8,
+      "low_rated_count": 32
+    }
+  ],
+  "top_themes": [
+    "App Performance and Technical Glitches",
+    "Customer Support and Account Issues",
+    "Brokerage, Hidden Charges, and Taxation"
+  ],
+  "quotes": [
+    {
+      "theme": "App Performance and Technical Glitches",
+      "review_id": "0e44bb32",
+      "quote": "SCALPING MODE FAILED AND APP SLOWED INSTANTLY WHEN MARKET WAS VOLATILE"
+    },
+    {
+      "theme": "Customer Support and Account Issues",
+      "review_id": "8060c79b",
+      "quote": "Very worst experience. I am making calls multiple times to the Customer Support Services of Groww."
+    },
+    {
+      "theme": "Brokerage, Hidden Charges, and Taxation",
+      "review_id": "3cfb3c39",
+      "quote": "Hidden charges on cancelled/unexecuted orders eat up most of your F&O profit."
+    }
+  ],
+  "fee_issue": {
+    "title": "Unexpected and Hidden Fee Deductions",
+    "what_users_are_confused_about": "Users are confused by unexpected deductions and hidden charges that are applied without prior notice or clear explanation, such as auto square-off charges, margin trade funding (MTF) interest, and high fees on unexecuted or cancelled orders that deplete their profits.",
+    "evidence_ids": [
+      "3cfb3c39",
+      "d029e7b1",
+      "fd046832",
+      "3cd0287a",
+      "557ed54d",
+      "ac2e4335",
+      "a4954abd",
+      "d94b0d94",
+      "439235ed",
+      "bb5a7cde",
+      "66f82e48",
+      "a950b24d",
+      "f82a9025",
+      "977ac19c",
+      "6a49784b"
+    ],
+    "evidence_count": 15,
+    "share_of_reviews_pct": 1.5
+  },
+  "_checks": {
+    "themes<=5": true,
+    "top3": true,
+    "quotes==3": true,
+    "quotes_verbatim": true,
+    "quotes_english_8plus_words": true,
+    "quotes_distinct": true,
+    "fee_evidence_found": true,
+    "reviews_classified_pct": 100
+  }
+}

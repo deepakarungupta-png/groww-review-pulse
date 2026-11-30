@@ -1,0 +1,617 @@
+{
+ "name": "Groww Review Pulse (Milestone 5)",
+ "nodes": [
+  {
+   "id": "1928f778-62cc-412a-b332-15ded1aeedf8",
+   "name": "Upload reviews CSV",
+   "type": "n8n-nodes-base.formTrigger",
+   "typeVersion": 2.2,
+   "position": [
+    0,
+    300
+   ],
+   "parameters": {
+    "formTitle": "Groww Review Pulse",
+    "formDescription": "Upload the public reviews CSV (columns: review_id, date, rating, review_text). The workflow analyses it, then asks you to approve before anything is saved or drafted.",
+    "formFields": {
+     "values": [
+      {
+       "fieldLabel": "data",
+       "fieldType": "file",
+       "multipleFiles": false,
+       "acceptFileTypes": ".csv",
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {}
+   },
+   "webhookId": "404830ff-185c-4bf3-94a0-6d156702c139"
+  },
+  {
+   "id": "e575cfae-9f0f-45e8-a886-ad6ad41b699e",
+   "name": "Read CSV",
+   "type": "n8n-nodes-base.extractFromFile",
+   "typeVersion": 1,
+   "position": [
+    240,
+    300
+   ],
+   "parameters": {
+    "operation": "csv",
+    "binaryPropertyName": "data",
+    "options": {}
+   }
+  },
+  {
+   "id": "7f59cb4d-beae-43da-b3b2-49517eeb20fa",
+   "name": "Build review list",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    480,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const rows=$input.all().map(i=>i.json);\nconst revs=rows.filter(r=>r.review_id&&r.review_text).map(r=>({id:String(r.review_id).slice(0,8),rating:Number(r.rating),text:String(r.review_text),date:String(r.date)}));\nconst dates=revs.map(r=>r.date).sort();\nreturn [{json:{revs,n:revs.length,from:dates[0],to:dates[dates.length-1]}}];"
+   }
+  },
+  {
+   "id": "753b0e8c-e9da-4a5b-883d-6dfb834800e0",
+   "name": "Prep: define themes",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    720,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const S=(t,p,i)=>({type:t,properties:p,items:i});const STR={type:\"STRING\"};const gb=(p,sc)=>({contents:[{parts:[{text:p}]}],generationConfig:{temperature:0,maxOutputTokens:32000,responseMimeType:\"application/json\",responseSchema:sc}});\nconst d=$input.first().json;\nconst slim=d.revs.map(r=>({id:r.id,rating:r.rating,text:r.text}));\nconst p='You are a product analyst for Groww (Indian investing app). Read these Play Store reviews (JSON: id, rating, text).\\nDefine AT MOST 5 distinct themes that cover most reviews. Return ONLY JSON: {\"themes\":[{\"name\":str,\"summary\":str}]}.\\nREVIEWS:\\n'+JSON.stringify(slim);\nreturn [{json:{body:gb(p,{type:\"OBJECT\",properties:{themes:{type:\"ARRAY\",items:{type:\"OBJECT\",properties:{name:{type:\"STRING\"},summary:{type:\"STRING\"}},required:[\"name\",\"summary\"]}}},required:[\"themes\"]})}}];"
+   }
+  },
+  {
+   "id": "41f282b8-9962-4038-a607-06ee06de59c7",
+   "name": "Gemini: define themes",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    960,
+    300
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpQueryAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 170000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "c99267b5-53e1-4c82-a705-aeb1993403f3",
+   "name": "Prep: assign batches",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1200,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const S=(t,p,i)=>({type:t,properties:p,items:i});const STR={type:\"STRING\"};const gb=(p,sc)=>({contents:[{parts:[{text:p}]}],generationConfig:{temperature:0,maxOutputTokens:32000,responseMimeType:\"application/json\",responseSchema:sc}});\nconst pj=(it)=>JSON.parse(it.json.candidates[0].content.parts[0].text);\nconst themes=pj($input.first()).themes.slice(0,5);\nconst revs=$('Build review list').first().json.revs.map(r=>({id:r.id,rating:r.rating,text:r.text}));\nconst names=themes.map((t,i)=>[i,t.name]);\nconst out=[];\nfor(let b=0;b<revs.length;b+=250){\n const chunk=revs.slice(b,b+250);\n const p='Assign each review to the single best theme, or -1 if none fit.\\nTHEMES: '+JSON.stringify(names)+'\\nReturn ONLY JSON: {\"assignments\":[{\"id\":str,\"theme\":int}]} with one entry per review.\\nREVIEWS:\\n'+JSON.stringify(chunk);\n out.push({json:{themes,body:gb(p,{type:\"OBJECT\",properties:{assignments:{type:\"ARRAY\",items:{type:\"OBJECT\",properties:{id:{type:\"STRING\"},theme:{type:\"INTEGER\"}},required:[\"id\",\"theme\"]}}},required:[\"assignments\"]})}});\n}\nreturn out;"
+   }
+  },
+  {
+   "id": "8e1ea1ed-9127-4879-8495-fa6d898b90c7",
+   "name": "Gemini: assign reviews (per batch)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1440,
+    300
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpQueryAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 170000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "b33bb45c-3f76-41c9-916c-28eebc570d57",
+   "name": "Count, rank, prep quotes",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1680,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const S=(t,p,i)=>({type:t,properties:p,items:i});const STR={type:\"STRING\"};const gb=(p,sc)=>({contents:[{parts:[{text:p}]}],generationConfig:{temperature:0,maxOutputTokens:32000,responseMimeType:\"application/json\",responseSchema:sc}});\nconst pj=(it)=>JSON.parse(it.json.candidates[0].content.parts[0].text);\nconst all=$('Build review list').first().json;\nconst by={},rate={}; all.revs.forEach(r=>{by[r.id]=r.text;rate[r.id]=r.rating;});\nconst themes=$('Prep: assign batches').first().json.themes;\nconst assign={};\nfor(const it of $input.all()){ for(const a of pj(it).assignments){ if(by[a.id]!==undefined&&Number.isInteger(a.theme)) assign[a.id]=a.theme; } }\nthemes.forEach((t,i)=>{\n const ids=Object.keys(assign).filter(k=>assign[k]===i);\n t.review_count=ids.length;\n t.avg_rating=ids.length?Math.round(100*ids.reduce((s,k)=>s+rate[k],0)/ids.length)/100:null;\n t.share_pct=Math.round(1000*ids.length/all.n)/10;\n t.low_rated_count=ids.filter(k=>rate[k]<=3).length;\n t._ids=ids;\n});\nconst prob=themes.filter(t=>t.avg_rating!==null&&t.avg_rating<3.5);\nconst pool=prob.length>=3?prob:themes;\nconst top=[...pool].sort((a,b)=>b.low_rated_count-a.low_rated_count).slice(0,3);\nconst good=k=>/^[\\x00-\\x7F]*$/.test(by[k])&&by[k].split(/\\s+/).length>=12;\nconst cand={}; top.forEach(t=>{cand[t.name]=t._ids.filter(k=>rate[k]<=3&&good(k)).slice(0,60).map(k=>({id:k,text:by[k]}));});\nconst feeRe=/charge|brokerage|brokrage|fee|deduct|hidden|tax|interest|penalty/i;\nconst feePool=Object.keys(by).filter(k=>rate[k]<=3&&feeRe.test(by[k])).map(k=>({id:k,rating:rate[k],text:by[k]}));\nconst p='For each theme pick ONE real review quote (the most specific and vivid one, at least 8 words, copied EXACTLY from the review text, from a different review each time).\\nThen, from FEE REVIEWS, describe ONE recurring confusion about brokerage and extra charges on trades, only from what reviews say.\\nReturn ONLY JSON: {\"quotes\":[{\"theme\":str,\"review_id\":str,\"quote\":str}],\"fee_issue\":{\"title\":str,\"what_users_are_confused_about\":str}}\\nTHEME REVIEWS: '+JSON.stringify(cand)+'\\nFEE REVIEWS: '+JSON.stringify(feePool);\nconst clean=themes.map(({_ids,...r})=>r);\nreturn [{json:{themes:clean,top_themes:top.map(t=>t.name),classified_pct:Math.round(100*Object.keys(assign).length/all.n),body:gb(p,{type:\"OBJECT\",properties:{quotes:{type:\"ARRAY\",items:{type:\"OBJECT\",properties:{theme:{type:\"STRING\"},review_id:{type:\"STRING\"},quote:{type:\"STRING\"}},required:[\"theme\",\"review_id\",\"quote\"]}},fee_issue:{type:\"OBJECT\",properties:{title:{type:\"STRING\"},what_users_are_confused_about:{type:\"STRING\"}},required:[\"title\",\"what_users_are_confused_about\"]}},required:[\"quotes\",\"fee_issue\"]})}}];"
+   }
+  },
+  {
+   "id": "d0b76394-2636-4f89-9611-12358a8d96e3",
+   "name": "Gemini: quotes + fee issue",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1920,
+    300
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpQueryAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 170000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "784d7c67-36ed-42a7-8d12-ffee86d97874",
+   "name": "Validate step 1, prep pulse",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2160,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const gb=(p,sc)=>({contents:[{parts:[{text:p}]}],generationConfig:{temperature:0.3,maxOutputTokens:4000,responseMimeType:\"application/json\",responseSchema:sc}});\nconst pj=(it)=>JSON.parse(it.json.candidates[0].content.parts[0].text);\nconst s=$('Count, rank, prep quotes').first().json;\nconst all=$('Build review list').first().json;\nconst by={},rate={}; all.revs.forEach(r=>{by[r.id]=r.text;rate[r.id]=r.rating;});\nconst o=pj($input.first());\nconst quotes=o.quotes.slice(0,3);\nconst warnings=[];\nif(quotes.length!==3) warnings.push('Expected 3 quotes, got '+quotes.length);\nconst fixQuote=q=>{\n const src=by[q.review_id]||''; if(src.includes(q.quote)) return;\n const words=(q.quote.match(/[A-Za-z0-9']+/g)||[]);\n if(words.length>=8){ try{ const m=src.match(new RegExp(words.map(w=>w.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\$&')).join(\"[^A-Za-z0-9']+\"),'i')); if(m){ q.quote=m[0]; return; } }catch(e){} }\n if(src){ q.quote=src.split(/\\s+/).slice(0,30).join(' '); }\n};\nquotes.forEach(fixQuote);\nquotes.forEach(q=>{\n if(!(by[q.review_id]||'').includes(q.quote)) warnings.push('Quote not found word-for-word in CSV: '+q.quote);\n if(q.quote.split(/\\s+/).length<8) warnings.push('Quote shorter than 8 words: '+q.quote);\n});\nif(new Set(quotes.map(q=>q.review_id)).size!==quotes.length) warnings.push('Quotes are not from different reviews');\nconst feeRe=/charge|brokerage|brokrage|fee|tax|penalty/i, confRe=/hidden|unexpected|deduct|without (prior|inform|notice|my|btaye)|not transparent|poorly explained|surprise|extra charge|cut kr|cut hote|neglects to show|scam|cheat/i;\nconst ev=Object.keys(by).filter(k=>rate[k]<=3&&feeRe.test(by[k])&&confRe.test(by[k]));\nconst fee={title:o.fee_issue.title,what_users_are_confused_about:o.fee_issue.what_users_are_confused_about,evidence_count:ev.length,share_of_reviews_pct:Math.round(1000*ev.length/all.n)/10};\nconst facts={themes:s.themes,top_themes:s.top_themes,quotes,fee_issue:fee};\nconst today=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Kolkata'});\nconst p='Write an internal Weekly Product Pulse for the Groww product team. Use ONLY the facts below. Plain, direct English. Markdown.\\nStructure, with exactly these headings:\\n# Weekly Product Pulse: Groww ('+today+')\\n_Source: '+all.n+' Play Store reviews, '+all.from+' to '+all.to+'_\\n## Top themes   (3 short bullets, each with review count and average rating)\\n## What users say   (the 3 quotes, copied exactly, in quotation marks)\\n## Key observation   (2 sentences on what is going wrong or trending, including the fee confusion with its exact count and share)\\n## Action ideas   (exactly 3 numbered, concrete ideas for the product team)\\nHARD LIMIT: the whole note must be 230 words or fewer. Do not invent numbers. Return ONLY JSON: {\"pulse\":\"<markdown text>\"}\\nFACTS: '+JSON.stringify(facts);\nreturn [{json:{facts,warnings,today,body:gb(p,{type:\"OBJECT\",properties:{pulse:{type:\"STRING\"}},required:[\"pulse\"]})}}];"
+   }
+  },
+  {
+   "id": "f27ae970-175b-4d8d-b1de-33846857c2db",
+   "name": "Gemini: weekly pulse",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2400,
+    300
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpQueryAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 170000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "77bd3ef0-9d83-4747-9091-7d415e03946f",
+   "name": "Check pulse, prep explainer",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2640,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const gb=(p,sc)=>({contents:[{parts:[{text:p}]}],generationConfig:{temperature:0.3,maxOutputTokens:4000,responseMimeType:\"application/json\",responseSchema:sc}});\nconst pj=(it)=>JSON.parse(it.json.candidates[0].content.parts[0].text);\nconst prev=$('Validate step 1, prep pulse').first().json;\nlet pulse=pj($input.first()).pulse.trim();\nconst words=t=>(t.match(/\\S+/g)||[]).length;\nconst warnings=[...prev.warnings];\nif(words(pulse)>250) warnings.push('Pulse is '+words(pulse)+' words (limit 250)');\nprev.facts.quotes.forEach(q=>{ if(!pulse.includes(q.quote)) warnings.push('Pulse changed a quote: '+q.quote); });\nconst FACTS_CHECKED='30 Nov 2026';\nconst facts=`Official Groww pages (read on ${FACTS_CHECKED}):\n- Brokerage: Rs 20 or 0.1% of order value, whichever is lower, minimum Rs 5; per executed order.\n- STT: delivery 0.1% on buy and sell; intraday 0.025% on sell only.\n- Stamp duty: on the buy side (intraday 0.003%, delivery 0.015%).\n- Exchange transaction charges and SEBI turnover fee apply (rates differ slightly between Groww pages, so do not quote them).\n- GST 18% applies on brokerage, DP charges, auto square-off charges and some other fees.\n- DP charge on selling delivery shares: Rs 16.5 from Groww plus Rs 3.25 to Rs 3.5 depository charge, plus GST. Intraday sells: no DP charge.\n- Auto square-off of an open intraday position by the system: Rs 50 per position plus 18% GST (Rs 59).\n- MTF: interest 14.95% a year on the funded amount; MTF brokerage 0.1% per order.`;\nconst p='Write the fee explainer for support staff. Users are confused about: '+prev.facts.fee_issue.what_users_are_confused_about+'\\nUsing ONLY the facts below, write AT MOST 6 bullet points that explain brokerage and the extra charges on a trade clearly. Neutral, facts-only tone, no advice, no promises, no numbers beyond the facts. Return ONLY JSON: {\"bullets\":[str]}\\nFACTS:\\n'+facts;\nreturn [{json:{facts:prev.facts,pulse,warnings,today:prev.today,factsChecked:FACTS_CHECKED,body:gb(p,{type:\"OBJECT\",properties:{bullets:{type:\"ARRAY\",items:{type:\"STRING\"}}},required:[\"bullets\"]})}}];"
+   }
+  },
+  {
+   "id": "ae5948d5-978b-433d-87d8-817da2f73ae4",
+   "name": "Gemini: fee explainer",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2880,
+    300
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpQueryAuth",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 170000
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000
+  },
+  {
+   "id": "bd4eee95-a26a-4396-9716-c79644cd3599",
+   "name": "Check explainer, build approval page",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    3120,
+    300
+   ],
+   "parameters": {
+    "jsCode": "const pj=(it)=>JSON.parse(it.json.candidates[0].content.parts[0].text);\nconst prev=$('Check pulse, prep explainer').first().json;\nconst bullets=pj($input.first()).bullets.slice(0,6);\nconst sources=[{title:'Groww pricing: stocks',url:'https://groww.in/pricing/stocks'},{title:'Groww Help: what are the different charges mentioned in the report',url:'https://groww.in/help/stocks/sx-reports/what-are-the-different-charges-mentioned-in-the-report'}];\nconst warnings=[...prev.warnings];\nif(bullets.length>6) warnings.push('More than 6 bullets');\nconst explainer='# Groww: what you pay on a trade, besides brokerage\\n\\n'+bullets.map(b=>'- '+b).join('\\n')+'\\n\\nSources:\\n'+sources.map(s=>'- '+s.title+': '+s.url).join('\\n')+'\\n\\nLast checked: '+prev.factsChecked;\nconst subject='Weekly Product Pulse + Customer Clarification — '+prev.today;\nconst emailBody=prev.pulse+'\\n\\n---\\nSupport snippet (reusable fee explanation)\\n\\n'+explainer+'\\n\\n(Draft only. Not sent.)';\nconst entry={date:prev.today,top_themes:prev.facts.top_themes,weekly_pulse:prev.pulse,identified_fee_issue:prev.facts.fee_issue.title,explanation_bullets:bullets,source_links:sources.map(s=>s.url)};\nconst tl=entry.top_themes.map((t,i)=>(i+1)+'. '+(t.name||t)+(t.count!==undefined?' ('+t.count+' reviews'+(t.avg_rating!==undefined?', avg '+t.avg_rating+' stars':'')+')':'')).join('\\n');\nconst docText='\\n\\n===== '+prev.today+' =====\\ndate: '+entry.date+'\\n\\ntop_themes:\\n'+tl+'\\n\\nweekly_pulse:\\n'+entry.weekly_pulse+'\\n\\nidentified_fee_issue: '+entry.identified_fee_issue+'\\n\\nexplanation_bullets:\\n'+bullets.map(b=>'- '+b).join('\\n')+'\\n\\nsource_links:\\n'+entry.source_links.map(u=>'- '+u).join('\\n')+'\\n';\nconst esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');\nconst html='<h3>Checks</h3><p>'+(warnings.length?'<b>Warnings:</b><br>'+warnings.map(esc).join('<br>'):'All automatic checks passed.')+'</p><h3>Weekly pulse</h3><pre style=\"white-space:pre-wrap\">'+esc(prev.pulse)+'</pre><h3>Fee explainer</h3><pre style=\"white-space:pre-wrap\">'+esc(explainer)+'</pre><p><b>Nothing has been saved or drafted yet.</b> Choose Approve to append to the Google Doc and create a Gmail draft (it is never sent). Choose Reject to stop.</p>';\nreturn [{json:{subject,emailBody,docText,entry,warnings,approvalHtml:html}}];"
+   }
+  },
+  {
+   "id": "22ce2284-0abb-4637-8ded-71b69fbfc6c2",
+   "name": "Approval gate: Approve or Reject",
+   "type": "n8n-nodes-base.form",
+   "typeVersion": 2.5,
+   "position": [
+    3360,
+    300
+   ],
+   "parameters": {
+    "formFields": {
+     "values": [
+      {
+       "fieldType": "html",
+       "html": "={{ $json.approvalHtml }}"
+      },
+      {
+       "fieldLabel": "Decision",
+       "fieldType": "dropdown",
+       "fieldOptions": {
+        "values": [
+         {
+          "option": "Approve"
+         },
+         {
+          "option": "Reject"
+         }
+        ]
+       },
+       "requiredField": true
+      }
+     ]
+    },
+    "options": {
+     "formTitle": "Approval needed",
+     "buttonLabel": "Submit decision"
+    }
+   }
+  },
+  {
+   "id": "dacde339-f137-4e5d-9b00-dff4f38ebdf8",
+   "name": "Approved?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    3600,
+    300
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "34032ce7-4e54-41da-a27d-75a2ff1a5faa",
+       "leftValue": "={{ $json.Decision }}",
+       "rightValue": "Approve",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "a3a4b8e3-3f51-451f-8747-3d597582431d",
+   "name": "Append entry to Google Doc",
+   "type": "n8n-nodes-base.googleDocs",
+   "typeVersion": 2,
+   "position": [
+    3840,
+    200
+   ],
+   "parameters": {
+    "operation": "update",
+    "documentURL": "https://docs.google.com/document/d/10LF20PD3SDL2TZyU-PxDZ19PZGDmyXkls4r1_oNqz2w/edit",
+    "actionsUi": {
+     "actionFields": [
+      {
+       "action": "insert",
+       "text": "={{ $('Check explainer, build approval page').first().json.docText }}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "587139be-d43e-4043-958f-5cb77e6d82cf",
+   "name": "Create Gmail draft (never sent)",
+   "type": "n8n-nodes-base.gmail",
+   "typeVersion": 2.1,
+   "position": [
+    4080,
+    200
+   ],
+   "parameters": {
+    "resource": "draft",
+    "operation": "create",
+    "subject": "={{ $('Check explainer, build approval page').first().json.subject }}",
+    "emailType": "text",
+    "message": "={{ $('Check explainer, build approval page').first().json.emailBody }}",
+    "options": {}
+   }
+  },
+  {
+   "id": "faa3cb8c-2158-41d1-826c-711eefcf2468",
+   "name": "Done: approved",
+   "type": "n8n-nodes-base.form",
+   "typeVersion": 2.5,
+   "position": [
+    4320,
+    200
+   ],
+   "parameters": {
+    "operation": "completion",
+    "completionTitle": "Approved",
+    "completionMessage": "The entry was appended to the Google Doc and an email draft was created in Gmail. Nothing was sent.",
+    "options": {}
+   }
+  },
+  {
+   "id": "5fb565c7-70b4-4538-b532-2913896b099f",
+   "name": "Done: rejected",
+   "type": "n8n-nodes-base.form",
+   "typeVersion": 2.5,
+   "position": [
+    4080,
+    420
+   ],
+   "parameters": {
+    "operation": "completion",
+    "completionTitle": "Rejected",
+    "completionMessage": "Nothing was saved and no draft was created.",
+    "options": {}
+   }
+  }
+ ],
+ "connections": {
+  "Upload reviews CSV": {
+   "main": [
+    [
+     {
+      "node": "Read CSV",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Read CSV": {
+   "main": [
+    [
+     {
+      "node": "Build review list",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Build review list": {
+   "main": [
+    [
+     {
+      "node": "Prep: define themes",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Prep: define themes": {
+   "main": [
+    [
+     {
+      "node": "Gemini: define themes",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Gemini: define themes": {
+   "main": [
+    [
+     {
+      "node": "Prep: assign batches",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Prep: assign batches": {
+   "main": [
+    [
+     {
+      "node": "Gemini: assign reviews (per batch)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Gemini: assign reviews (per batch)": {
+   "main": [
+    [
+     {
+      "node": "Count, rank, prep quotes",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Count, rank, prep quotes": {
+   "main": [
+    [
+     {
+      "node": "Gemini: quotes + fee issue",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Gemini: quotes + fee issue": {
+   "main": [
+    [
+     {
+      "node": "Validate step 1, prep pulse",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Validate step 1, prep pulse": {
+   "main": [
+    [
+     {
+      "node": "Gemini: weekly pulse",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Gemini: weekly pulse": {
+   "main": [
+    [
+     {
+      "node": "Check pulse, prep explainer",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Check pulse, prep explainer": {
+   "main": [
+    [
+     {
+      "node": "Gemini: fee explainer",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Gemini: fee explainer": {
+   "main": [
+    [
+     {
+      "node": "Check explainer, build approval page",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Check explainer, build approval page": {
+   "main": [
+    [
+     {
+      "node": "Approval gate: Approve or Reject",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Approval gate: Approve or Reject": {
+   "main": [
+    [
+     {
+      "node": "Approved?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Approved?": {
+   "main": [
+    [
+     {
+      "node": "Append entry to Google Doc",
+      "type": "main",
+      "index": 0
+     }
+    ],
+    [
+     {
+      "node": "Done: rejected",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Append entry to Google Doc": {
+   "main": [
+    [
+     {
+      "node": "Create Gmail draft (never sent)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create Gmail draft (never sent)": {
+   "main": [
+    [
+     {
+      "node": "Done: approved",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
